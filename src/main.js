@@ -299,6 +299,7 @@ let manualCheck = false, promptShown = false;
 function setupUpdater() {
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.disableWebInstaller = true;
   autoUpdater.on("checking-for-update", () => (updateState = { state: "checking" }));
   autoUpdater.on("update-not-available", (i) => {
     updateState = { state: "up-to-date", version: i && i.version };
@@ -309,6 +310,7 @@ function setupUpdater() {
   autoUpdater.on("error", (e) => { updateState = { state: "error", error: String(e && e.message || e).slice(0, 200) }; log.warn("update error", updateState.error); if (manualCheck) { manualCheck = false; dialog.showMessageBox({ type: "warning", title: "Marco", message: "Couldn't check for updates right now.", detail: updateState.error }); } });
   autoUpdater.on("update-downloaded", async (i) => {
     updateState = { state: "downloaded", version: i.version }; log.info("update downloaded " + i.version);
+    if (process.env.MARCO_TEST_AUTOINSTALL === "quit") { setTimeout(() => app.quit(), 1500); return; }      // test: plain quit must install it
     if (process.env.MARCO_TEST_AUTOINSTALL) { setTimeout(() => autoUpdater.quitAndInstall(true, true), 1500); return; }
     if (promptShown) return; promptShown = true;
     const r = await dialog.showMessageBox({ type: "info", buttons: ["Restart now", "Later"], defaultId: 0, cancelId: 1, title: "Marco update ready", message: "Marco app " + i.version + " is ready to install.", detail: "Restart now, or it installs by itself the next time you quit Marco." });
@@ -330,7 +332,7 @@ app.setAppUserModelId("com.mmrivera21.marco");
 app.on("second-instance", (e, argv) => { if (argv.includes("--charts")) openWindow("charts"); else { openWindow("command"); } });
 app.on("window-all-closed", () => { /* keep running in the tray */ });
 let stopping = false;
-app.on("before-quit", (e) => { if (stopping) return; e.preventDefault(); stopping = true; for (const k of Object.keys(wins)) saveState(k, wins[k]); stopEngine().finally(() => app.exit(0)); });
+app.on("before-quit", (e) => { if (stopping) return; e.preventDefault(); stopping = true; for (const k of Object.keys(wins)) saveState(k, wins[k]); stopEngine().finally(() => app.quit()); });   // app.quit (not app.exit) so electron-updater's install-on-quit hook runs
 
 app.whenReady().then(async () => {
   appMenu();
