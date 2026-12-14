@@ -1,0 +1,104 @@
+{
+  "name": "marco-desktop",
+  "productName": "Marco",
+  "version": "1.0.0",
+  "description": "Marco trading command center (display and research only - never places trades)",
+  "author": "Marcos Rivera",
+  "license": "UNLICENSED",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis --x64",
+    "dist:linux": "electron-builder --linux AppImage --x64"
+  },
+  "dependencies": {
+    "electron-log": "^5.2.0",
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.mmrivera21.marco",
+    "productName": "Marco",
+    "copyright": "Marcos Rivera",
+    "directories": {
+      "output": "release-out",
+      "buildResources": "build-res"
+    },
+    "files": [
+      "src/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "payload",
+        "to": "payload",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**"
+        ]
+      },
+      {
+        "from": "build-res",
+        "to": ".",
+        "filter": [
+          "icon.ico",
+          "icon.png",
+          "tray.png",
+          "tray@2x.png"
+        ]
+      }
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "mmrivera21",
+        "repo": "marco-desktop",
+        "releaseType": "release"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build-res/icon.ico",
+      "extraResources": [
+        {
+          "from": "vendor/python",
+          "to": "python"
+        }
+      ],
+      "artifactName": "Marco-Setup.${ext}",
+      "legalTrademarks": "Marco"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowElevation": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Marco",
+      "uninstallDisplayName": "Marco",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "include": "build-res/installer.nsh",
+      "installerIcon": "build-res/icon.ico",
+      "uninstallerIcon": "build-res/icon.ico"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "build-res/icon512.png",
+      "category": "Finance",
+      "artifactName": "Marco-${version}-linux.${ext}"
+    }
+  }
+}
