@@ -276,6 +276,7 @@ function trayMenu() {
     { label: "Check for updates", click: () => checkUpdates(true) },
     { label: "Marco " + (engine.version || "?") + " / app " + app.getVersion() + (engine.state !== "ready" ? " (" + engine.state + ")" : ""), enabled: false },
     { label: "Open logs folder", click: () => shell.openPath(LOG_DIR) },
+    { label: "Open Marco engine folder", enabled: !!engine.root, click: () => engine.root && shell.openPath(engine.root) },
     { type: "separator" },
     { label: "Quit Marco", click: () => app.quit() },
   ]);
