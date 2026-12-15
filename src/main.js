@@ -9,10 +9,14 @@ const log = require("electron-log/main");
 const { autoUpdater } = require("electron-updater");
 
 const IS_WIN = process.platform === "win32";
-const PORT = Number(process.env.BUCKO_PORT || 8777);           // Marco's port (firewall rule BuckoClone8777 is for 8777)
+const PORT = Number(process.env.MARCO_PORT || 8777);           // Marco's port (firewall rule Marco8777 is for 8777)
 const BASE = "http://127.0.0.1:" + PORT;
 const UPDATE_EVERY_MS = 4 * 3600 * 1000;
-const MANAGED = ["bucko_clone", "pine", "run.py", "README.md", "Bucko Clone.bat", "Marco.bat", "requirements.txt", "update_config.json", "backtest_results.json"];
+const PKG = "marco_engine";
+const MANAGED = [PKG, "pine", "run.py", "README.md", "Marco.bat", "requirements.txt", "update_config.json", "backtest_results.json"];
+// Pre-rename engine layout. Only used to recognise and move existing installs; the engine's own migration
+// (marco_engine/migrate_legacy.py) deletes the old files once this desktop version (1.1.0+) is running it.
+const LEGACY = { pkg: "bucko_clone", word: /bucko/i, noBrowserEnv: "BUCKO_NO_BROWSER" };
 
 log.initialize();
 log.transports.file.maxSize = 5 * 1024 * 1024;
@@ -34,8 +38,23 @@ const saveSettings = () => writeJSON(SETTINGS_F, settings);
 
 function vt(s) { return (String(s || "0").match(/\d+/g) || ["0"]).slice(0, 4).map(Number); }
 function vcmp(a, b) { const x = vt(a), y = vt(b); for (let i = 0; i < 4; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; }
-function payloadVersion(root) { try { return fs.readFileSync(path.join(root, "bucko_clone", "__init__.py"), "utf8").match(/__version__\s*=\s*"([^"]+)"/)[1]; } catch (e) { return null; } }
-const isMarcoRoot = (d) => !!d && fs.existsSync(path.join(d, "run.py")) && fs.existsSync(path.join(d, "bucko_clone", "__init__.py"));
+function payloadVersion(root) {
+  for (const pkg of [PKG, LEGACY.pkg]) { try { return fs.readFileSync(path.join(root, pkg, "__init__.py"), "utf8").match(/__version__\s*=\s*"([^"]+)"/)[1]; } catch (e) { /* try the next */ } }
+  return null;
+}
+const isMarcoRoot = (d) => !!d && fs.existsSync(path.join(d, "run.py")) && (fs.existsSync(path.join(d, PKG, "__init__.py")) || fs.existsSync(path.join(d, LEGACY.pkg, "__init__.py")));
+
+function renameOldFolder(root) {
+  // A Marco folder whose own name still has the pre-rename name: rename it in place (same parent, so it is instant) while Marco
+  // is stopped. Everything inside (settings, access key, logs, stream_config.json, kronos_env) is path-relative and moves with it.
+  // Leaves it alone if the new name is taken or the rename fails (e.g. a file in it is open).
+  const base = path.basename(root);
+  if (!LEGACY.word.test(base)) return root;
+  const target = path.join(path.dirname(root), base.replace(/bucko[ _-]*clone/i, "Marco").replace(LEGACY.word, "Marco"));
+  if (fs.existsSync(target)) { log.warn("old folder name kept: " + target + " already exists"); return root; }
+  try { fs.renameSync(root, target); log.info("renamed Marco folder " + root + " -> " + target); return target; }
+  catch (e) { log.warn("could not rename " + root + ": " + e.message); return root; }
+}
 
 // ------------------------------------------------------------------ engine (the Python Marco server)
 function managedEngineDir() {
@@ -45,7 +64,7 @@ function managedEngineDir() {
 }
 
 function findExistingInstall() {
-  // Marco already installed the old way (Bucko Clone.bat)? Its own desktop shortcuts point at its folder.
+  // Marco already installed the old way (started from its own .bat)? Its own desktop shortcuts point at its folder.
   if (!IS_WIN) return null;
   const desk = app.getPath("desktop");
   for (const n of ["Marco Command Center.lnk", "Marco Charts.lnk"]) {
@@ -56,9 +75,13 @@ function findExistingInstall() {
 
 function resolveEngineRoot() {
   if (process.env.MARCO_ENGINE_DIR) return { root: process.env.MARCO_ENGINE_DIR, managed: true };
-  if (settings.engineRoot && isMarcoRoot(settings.engineRoot)) return { root: settings.engineRoot, managed: settings.engineRoot === managedEngineDir() };
-  const old = findExistingInstall();
-  if (old) { settings.engineRoot = old; saveSettings(); log.info("using existing Marco install", old); return { root: old, managed: false }; }
+  if (settings.engineRoot && isMarcoRoot(settings.engineRoot)) {
+    const r = renameOldFolder(settings.engineRoot);
+    if (r !== settings.engineRoot) { settings.engineRoot = r; saveSettings(); }
+    return { root: r, managed: r === managedEngineDir() };
+  }
+  let old = findExistingInstall();
+  if (old) { old = renameOldFolder(old); settings.engineRoot = old; saveSettings(); log.info("using existing Marco install", old); return { root: old, managed: false }; }
   const m = managedEngineDir(); settings.engineRoot = m; saveSettings(); return { root: m, managed: true };
 }
 
@@ -87,7 +110,7 @@ function tryPython(cmd, args) {
 }
 
 function findPython() {
-  // Same order as Bucko Clone.bat (so Kronos keeps using the PC's full Python), then the Python bundled inside the app.
+  // Same order as Marco.bat (so Kronos keeps using the PC's full Python), then the Python bundled inside the app.
   const bundled = IS_WIN ? path.join(RES, "python", "python.exe") : null;
   if (settings.python === "bundled" && bundled && fs.existsSync(bundled)) return { exe: bundled, bundled: true };
   const c = [];
@@ -111,10 +134,10 @@ const status = () => getJSON(BASE + "/api/status");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function ensureFirewall(root) {
-  // Same one-time step Bucko Clone.bat does, so the phone link keeps working when the app starts Marco.
+  // Same one-time step Marco.bat does, so the phone link keeps working when the app starts Marco.
   if (!IS_WIN || process.env.MARCO_SKIP_FIREWALL) return;
   try {
-    const rule = "name=BuckoClone8777";
+    const rule = "name=Marco8777";
     if (spawnSync("netsh", ["advfirewall", "firewall", "show", "rule", rule], { windowsHide: true }).status === 0) return;
     if (fs.existsSync(path.join(root, ".fw_declined"))) return;
     const add = ["advfirewall", "firewall", "add", "rule", rule, "dir=in", "action=allow", "protocol=TCP", "localport=8777", "remoteip=LocalSubnet,100.64.0.0/10", "profile=any"];
@@ -142,8 +165,8 @@ async function startEngine() {
 
 function spawnEngine() {
   const py = engine.python, root = engine.root;
-  const env = Object.assign({}, process.env, { BUCKO_NO_BROWSER: "1", PYTHONUNBUFFERED: "1", PYTHONDONTWRITEBYTECODE: "1", MARCO_DESKTOP: app.getVersion() });
-  // Put the chosen Python first on PATH: if Marco's own updater restarts it via "Bucko Clone.bat", the bat finds the same Python.
+  const env = Object.assign({}, process.env, { MARCO_NO_BROWSER: "1", [LEGACY.noBrowserEnv]: "1", PYTHONUNBUFFERED: "1", PYTHONDONTWRITEBYTECODE: "1", MARCO_DESKTOP: app.getVersion() });
+  // Put the chosen Python first on PATH: if Marco's own updater restarts it via Marco.bat, the bat finds the same Python.
   env.PATH = path.dirname(py.exe) + path.delimiter + (env.PATH || env.Path || "");
   if (IS_WIN) delete env.Path;
   const out = fs.openSync(path.join(LOG_DIR, "engine.log"), "a");
