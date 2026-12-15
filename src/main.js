@@ -1,6 +1,6 @@
 // Marco desktop shell. Display and research only: this app never places orders.
 "use strict";
-const { app, BrowserWindow, Tray, Menu, dialog, shell, screen, nativeImage, Notification } = require("electron");
+const { app, BrowserWindow, Tray, Menu, dialog, shell, screen, nativeImage, Notification, ipcMain } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const http = require("http");
@@ -214,7 +214,12 @@ const wins = {};
 const WIN_DEF = {
   command: { title: "Marco Command Center", url: "/command", fullscreen: true },
   charts: { title: "Marco Charts", url: "/charts", fullscreen: false },
+  stream: { title: "Marco Stream", url: "/stream", fullscreen: false, stream: true },      // standalone 9:16 window
 };
+const STREAM_RATIO = 9 / 16;
+// --sym=ETH on the command line opens that symbol; otherwise /stream reopens on the last one picked in the window.
+let streamSym = ((process.argv.find((a) => /^--sym=/.test(a)) || "").slice(6).replace(/[^A-Za-z0-9.\-]/g, "").toUpperCase()) || "";
+const winUrl = (key) => WIN_DEF[key].url + (key === "stream" && streamSym ? "?sym=" + encodeURIComponent(streamSym) : "");
 function stateOf(key) { return (settings.windows || {})[key]; }
 function saveState(key, w) {
   if (!w || w.isDestroyed()) return;
@@ -239,13 +244,20 @@ function openWindow(key) {
   const def = WIN_DEF[key], st = stateOf(key);
   const prim = screen.getPrimaryDisplay().workArea;
   let b = st && boundsVisible(st.bounds) ? st.bounds : null;
-  if (!b) { const W = Math.min(1600, prim.width), H = Math.min(940, prim.height); b = { x: prim.x + Math.round((prim.width - W) / 2) + (key === "charts" ? 40 : 0), y: prim.y + Math.round((prim.height - H) / 2), width: W, height: H }; }
+  if (def.stream) {
+    // 9:16, about 540x960 (smaller on a short screen), ratio kept even when restored from older saved bounds
+    if (b) b = { ...b, width: Math.max(270, Math.round(b.height * STREAM_RATIO)), height: Math.max(480, b.height) };
+    else { const H = Math.min(960, prim.height - 20), W = Math.round(H * STREAM_RATIO); b = { x: prim.x + prim.width - W - 40, y: prim.y + Math.round((prim.height - H) / 2), width: W, height: H }; }
+  } else if (!b) { const W = Math.min(1600, prim.width), H = Math.min(940, prim.height); b = { x: prim.x + Math.round((prim.width - W) / 2) + (key === "charts" ? 40 : 0), y: prim.y + Math.round((prim.height - H) / 2), width: W, height: H }; }
   const w = new BrowserWindow({
     ...b, title: def.title, backgroundColor: "#0a0e14", icon: ASSET(IS_WIN ? "icon.ico" : "icon.png"), autoHideMenuBar: true, show: false,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+    ...(def.stream ? { frame: false, minWidth: 270, minHeight: 480, maximizable: false, fullscreenable: false, thickFrame: true } : {}),
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false,
+      ...(def.stream ? { preload: path.join(__dirname, "preload-stream.js"), autoplayPolicy: "no-user-gesture-required" } : {}) },
   });
   wins[key] = w;
-  const full = st ? st.fullScreen : def.fullscreen;
+  if (def.stream) w.setAspectRatio(STREAM_RATIO);
+  const full = def.stream ? false : st ? st.fullScreen : def.fullscreen;
   w.once("ready-to-show", () => { if (st && st.maximized && !full) w.maximize(); if (full) w.setFullScreen(true); w.show(); });
   let t; const deb = () => { clearTimeout(t); t = setTimeout(() => saveState(key, w), 400); };
   for (const ev of ["move", "resize", "enter-full-screen", "leave-full-screen", "maximize", "unmaximize"]) w.on(ev, deb);
@@ -257,6 +269,7 @@ function openWindow(key) {
       const u = new URL(url);
       if (u.origin === BASE && u.pathname === "/charts") { openWindow("charts"); return { action: "deny" }; }
       if (u.origin === BASE && u.pathname === "/command") { openWindow("command"); return { action: "deny" }; }
+      if (u.origin === BASE && u.pathname === "/stream") { openWindow("stream"); return { action: "deny" }; }
       if (u.origin === BASE) return { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true, backgroundColor: "#0a0e14", icon: ASSET(IS_WIN ? "icon.ico" : "icon.png") } };
       if (u.protocol === "https:" || u.protocol === "http:") shell.openExternal(url);
     } catch (e) { /* ignore */ }
@@ -270,12 +283,12 @@ function openWindow(key) {
 
 function loadKey(key) {
   const w = wins[key]; if (!w || w.isDestroyed()) return;
-  if (engine.state === "ready") w.loadURL(BASE + WIN_DEF[key].url);
+  if (engine.state === "ready") w.loadURL(BASE + winUrl(key));
   else {
     w.loadURL(loadingHTML(WIN_DEF[key].title));
     const iv = setInterval(() => {
       if (w.isDestroyed()) return clearInterval(iv);
-      if (engine.state === "ready") { clearInterval(iv); w.loadURL(BASE + WIN_DEF[key].url); }
+      if (engine.state === "ready") { clearInterval(iv); w.loadURL(BASE + winUrl(key)); }
       else w.webContents.executeJavaScript("document.getElementById('m')&&(document.getElementById('m').textContent=" + JSON.stringify(engine.msg || "Starting Marco...") + ")").catch(() => {});
     }, 1000);
   }
@@ -289,12 +302,42 @@ function maybeHintTray() {
   if (tray && IS_WIN) tray.displayBalloon({ title: "Marco is still running", content: "Marco keeps running in the tray (bottom-right, by the clock) so your phone link keeps working. Right-click the M icon to open it or quit.", iconType: "info" });
 }
 
+// ------------------------------------------------------------------ stream window helpers (voice + title-bar buttons)
+// The /stream page uses the browser's speechSynthesis first. If Windows gives Chromium no voices, the page calls speak() here, which
+// reads the text with the Windows speech engine (System.Speech, the same voices as Narrator/Settings). Text goes in over stdin.
+let speakProc = null;
+function cancelSpeech() { if (speakProc) { try { speakProc.kill(); } catch (e) { /* already gone */ } speakProc = null; } }
+const fromStream = (e) => !!wins.stream && !wins.stream.isDestroyed() && e.sender === wins.stream.webContents;
+ipcMain.handle("marco:speak", (e, text) => new Promise((resolve) => {
+  if (!fromStream(e) || !IS_WIN || !text) return resolve(false);
+  cancelSpeech();
+  const ps = "[Console]::InputEncoding=[Text.Encoding]::UTF8;Add-Type -AssemblyName System.Speech;$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;$s.Speak([Console]::In.ReadToEnd())";
+  let p;
+  try { p = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps], { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] }); }
+  catch (err) { log.warn("speech start failed: " + err.message); return resolve(false); }
+  speakProc = p;
+  p.on("error", (err) => { log.warn("speech error: " + err.message); if (speakProc === p) speakProc = null; resolve(false); });
+  p.on("exit", (code) => { if (speakProc === p) speakProc = null; resolve(code === 0); });
+  p.stdin.on("error", () => {});
+  p.stdin.end(text, "utf8");
+}));
+ipcMain.handle("marco:cancel", (e) => { if (fromStream(e)) cancelSpeech(); return true; });
+ipcMain.handle("marco:win", (e, action) => {
+  if (!fromStream(e)) return false;
+  const w = wins.stream;
+  if (action === "pin") { const on = !w.isAlwaysOnTop(); w.setAlwaysOnTop(on, "floating"); return on; }
+  if (action === "min") { w.minimize(); return true; }
+  if (action === "close") { w.close(); return true; }
+  return false;
+});
+
 // ------------------------------------------------------------------ tray + menu
 let tray = null;
 function trayMenu() {
   return Menu.buildFromTemplate([
     { label: "Open Command Center", click: () => openWindow("command") },
     { label: "Open Charts", click: () => openWindow("charts") },
+    { label: "Open Stream", click: () => openWindow("stream") },
     { type: "separator" },
     { label: "Check for updates", click: () => checkUpdates(true) },
     { label: "Marco " + (engine.version || "?") + " / app " + app.getVersion() + (engine.state !== "ready" ? " (" + engine.state + ")" : ""), enabled: false },
@@ -310,6 +353,7 @@ function appMenu() {
     { label: "Marco", submenu: [
       { label: "Command Center", accelerator: "CmdOrCtrl+1", click: () => openWindow("command") },
       { label: "Charts", accelerator: "CmdOrCtrl+2", click: () => openWindow("charts") },
+      { label: "Stream (9:16)", accelerator: "CmdOrCtrl+3", click: () => openWindow("stream") },
       { label: "Check for updates", click: () => checkUpdates(true) },
       { type: "separator" }, { label: "Quit", accelerator: "CmdOrCtrl+Q", click: () => app.quit() } ] },
     { label: "View", submenu: [ { role: "reload" }, { role: "forceReload" }, { role: "togglefullscreen", accelerator: "F11" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { role: "toggleDevTools" } ] },
@@ -352,7 +396,13 @@ function checkUpdates(manual) {
 // ------------------------------------------------------------------ lifecycle
 app.userAgentFallback = app.userAgentFallback.replace(/\s(Electron|marco-desktop|Marco)\/\S+/g, "");
 app.setAppUserModelId("com.mmrivera21.marco");
-app.on("second-instance", (e, argv) => { if (argv.includes("--charts")) openWindow("charts"); else { openWindow("command"); } });
+app.on("second-instance", (e, argv) => {
+  const sym = ((argv.find((a) => /^--sym=/.test(a)) || "").slice(6).replace(/[^A-Za-z0-9.\-]/g, "").toUpperCase());
+  if (argv.includes("--stream")) {
+    if (sym && sym !== streamSym) { streamSym = sym; const w = wins.stream; if (w && !w.isDestroyed()) loadKey("stream"); }
+    openWindow("stream");
+  } else if (argv.includes("--charts")) openWindow("charts"); else { openWindow("command"); }
+});
 app.on("window-all-closed", () => { /* keep running in the tray */ });
 let stopping = false;
 app.on("before-quit", (e) => { if (stopping) return; e.preventDefault(); stopping = true; for (const k of Object.keys(wins)) saveState(k, wins[k]); stopEngine().finally(() => app.quit()); });   // app.quit (not app.exit) so electron-updater's install-on-quit hook runs
@@ -364,8 +414,9 @@ app.whenReady().then(async () => {
   tray.on("double-click", () => openWindow("command"));
   tray.on("click", () => openWindow("command"));
   refreshTray();
-  const chartsOnly = process.argv.includes("--charts");
-  if (!process.argv.includes("--hidden")) { if (!chartsOnly) openWindow("command"); openWindow("charts"); }
+  const chartsOnly = process.argv.includes("--charts"), streamOnly = process.argv.includes("--stream");
+  if (streamOnly) openWindow("stream");                                  // "Marco Stream" shortcut: just the 9:16 window
+  else if (!process.argv.includes("--hidden")) { if (!chartsOnly) openWindow("command"); openWindow("charts"); }
   startEngine().then(() => { refreshTray(); reloadWindows(); });
   setupUpdater();
   if (process.env.MARCO_SCREENSHOT_DIR) setTimeout(screenshots, Number(process.env.MARCO_SCREENSHOT_DELAY || 30000));

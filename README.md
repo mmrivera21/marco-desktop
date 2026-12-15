@@ -5,12 +5,13 @@ The desktop app for **Marco**, Marcos's trading command center. **Display and re
 ## Install
 1. Download **[Marco-Setup.exe](https://github.com/mmrivera21/marco-desktop/releases/latest/download/Marco-Setup.exe)**.
 2. Double-click it. The installer isn't code-signed, so Windows SmartScreen shows *"Windows protected your PC"*. Click **More info → Run anyway**.
-3. It installs in a few seconds (no admin needed) and opens Marco. You get **Marco** on the desktop and in the Start menu, plus **Marco Charts** in the Start menu.
+3. It installs in a few seconds (no admin needed) and opens Marco. You get **Marco** on the desktop and in the Start menu, plus **Marco Charts** and **Marco Stream** in the Start menu (Marco Stream is also on the desktop).
 4. Uninstall from *Settings → Apps → Marco*.
 
 ## What it does
 - **Command Center** window (full screen, opens on the MAIN big-chart view) and a separate **Charts** window (TradingView) you can drag to another monitor. Window sizes, positions, monitors and full-screen state are remembered.
-- Tray icon (by the clock): Open Command Center, Open Charts, Check for updates, Quit. Closing the windows leaves Marco running in the tray so the phone link keeps working. *Quit Marco* stops it.
+- **Marco Stream** (1.2.0): a standalone 9:16 window for the stream screen (about 540x960, frameless, resize keeps the ratio, remembers where you put it). Open it from the tray (*Open Stream*), the app menu (Ctrl+3), or the **Marco Stream** shortcut on the desktop / Start menu (runs Marco.exe --stream; add --sym=ETH to open a symbol). Move the mouse over the top of it for the symbol picker and Pin / minimise / close. The narrator voice is on by default there: it uses the browser voices, and if Windows gives it none it speaks through the Windows speech engine (System.Speech, same voices as Narrator). Pin is always-on-top.
+- Tray icon (by the clock): Open Command Center, Open Charts, Open Stream, Check for updates, Quit. Closing the windows leaves Marco running in the tray so the phone link keeps working. *Quit Marco* stops it.
 - Starts and stops Marco's Python engine itself. If Marco is already running on port 8777 (e.g. from *Marco.bat*), it uses that one and leaves it running when you quit.
 - Not added to Windows startup.
 

@@ -18,7 +18,11 @@
 !macroend
 !macro customInstall
   CreateShortCut "$SMPROGRAMS\Marco Charts.lnk" "$INSTDIR\Marco.exe" "--charts" "$INSTDIR\Marco.exe" 0
+  CreateShortCut "$SMPROGRAMS\Marco Stream.lnk" "$INSTDIR\Marco.exe" "--stream" "$INSTDIR\Marco.exe" 0
+  CreateShortCut "$DESKTOP\Marco Stream.lnk" "$INSTDIR\Marco.exe" "--stream" "$INSTDIR\Marco.exe" 0
 !macroend
 !macro customUnInstall
   Delete "$SMPROGRAMS\Marco Charts.lnk"
+  Delete "$SMPROGRAMS\Marco Stream.lnk"
+  Delete "$DESKTOP\Marco Stream.lnk"
 !macroend
